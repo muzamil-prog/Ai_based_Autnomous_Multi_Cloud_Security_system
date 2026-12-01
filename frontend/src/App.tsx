@@ -45,6 +45,8 @@ interface DashboardData {
   key_metrics: { accuracy: string; response: string; avg_time: string; success_rate: string };
   agents: AgentStep[];
   insights: SecurityInsight[];
+  assets: { id: string; name: string; provider: string; service: string; region: string; risk_level: string; status: string }[];
+  reports: { id: string; timestamp: string; framework: string; score: string; findings_resolved: number; summary: string }[];
 }
 
 const DONUT_COLORS: Record<string, string> = {
@@ -58,6 +60,9 @@ export default function App() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [selectedInsightId, setSelectedInsightId] = useState<string>("inc-1");
   const [approving, setApproving] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [activeTab, setActiveTab] = useState<string>("Dashboard");
+  const [autoApproveLow, setAutoApproveLow] = useState<boolean>(false);
 
   const fetchDashboard = async () => {
     const res = await fetch(`${API_BASE_URL}/api/dashboard`);
@@ -78,6 +83,24 @@ export default function App() {
     } finally {
       setApproving(false);
     }
+  };
+
+  const handleRunScan = () => {
+    if (scanning) return;
+    setScanning(true);
+    const eventSource = new EventSource(`${API_BASE_URL}/api/scan/stream`);
+    eventSource.onmessage = (event) => {
+      const liveState: DashboardData = JSON.parse(event.data);
+      setData(liveState);
+      if (liveState.agents.every((a) => a.status === "completed")) {
+        eventSource.close();
+        setScanning(false);
+      }
+    };
+    eventSource.onerror = () => {
+      eventSource.close();
+      setScanning(false);
+    };
   };
 
   if (!data) {
@@ -122,6 +145,15 @@ export default function App() {
             <span className="text-slate-600">|</span>
             <span className="text-slate-400">Last Scan: {data.last_scan}</span>
           </div>
+          <button
+            onClick={handleRunScan}
+            disabled={scanning}
+            className="px-3.5 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:bg-cyan-900/50 disabled:text-cyan-300 text-slate-950 font-semibold transition flex items-center gap-2 cursor-pointer shadow-[0_0_15px_rgba(6,182,212,0.35)]"
+          >
+            <Activity className={`w-3.5 h-3.5 ${scanning ? "animate-spin" : ""}`} />
+            {scanning ? "Scanning Clouds..." : "Run Live Scan"}
+          </button>
+
           <div className="px-3 py-1.5 rounded-full bg-slate-900 border border-slate-800 text-slate-200">
             Hello, Developer
           </div>
@@ -132,7 +164,7 @@ export default function App() {
         {/* Sidebar */}
         <aside className="w-56 border-r border-cyan-950/50 bg-[#060c1d] p-4 hidden md:flex flex-col gap-1.5 text-sm">
           {[
-            { label: "Dashboard", icon: LayoutDashboard, active: true },
+            { label: "Dashboard", icon: LayoutDashboard },
             { label: "Cloud Assets", icon: Server },
             { label: "Risk Analysis", icon: Activity },
             { label: "AI Agents", icon: Bot },
@@ -142,8 +174,9 @@ export default function App() {
           ].map((item) => (
             <button
               key={item.label}
-              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-lg transition ${
-                item.active
+              onClick={() => setActiveTab(item.label)}
+              className={`flex items-center gap-3 px-3.5 py-2.5 rounded-lg transition cursor-pointer ${
+                activeTab === item.label
                   ? "bg-gradient-to-r from-cyan-600/30 to-blue-600/10 border border-cyan-500/40 text-white font-medium shadow-[0_0_12px_rgba(6,182,212,0.2)]"
                   : "text-slate-400 hover:text-slate-200 hover:bg-slate-900/50"
               }`}
@@ -156,6 +189,186 @@ export default function App() {
 
         {/* Main Content Grid */}
         <main className="flex-1 p-6 space-y-5 overflow-y-auto">
+          {activeTab === "Cloud Assets" && (
+            <div className="rounded-2xl border border-cyan-500/30 bg-[#09152b] p-6">
+              <div className="flex justify-between items-center mb-4">
+                <div>
+                  <h2 className="text-lg font-bold text-white">Multi-Cloud Asset Inventory</h2>
+                  <p className="text-xs text-slate-400">Live telemetry across AWS, Microsoft Azure, and Google Cloud</p>
+                </div>
+                <span className="px-3 py-1 rounded-full text-xs bg-cyan-500/10 border border-cyan-500/30 text-cyan-300">
+                  {data.assets?.length || 0} Monitored Resources
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 text-slate-400">
+                    <tr>
+                      <th className="py-3 px-4">Resource Name</th>
+                      <th className="py-3 px-4">Cloud</th>
+                      <th className="py-3 px-4">Service</th>
+                      <th className="py-3 px-4">Region</th>
+                      <th className="py-3 px-4">Risk Level</th>
+                      <th className="py-3 px-4">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {(data.assets || []).map((asset) => (
+                      <tr key={asset.id} className="hover:bg-slate-900/40">
+                        <td className="py-3 px-4 font-mono text-cyan-300">{asset.name}</td>
+                        <td className="py-3 px-4 font-semibold">{asset.provider}</td>
+                        <td className="py-3 px-4 text-slate-300">{asset.service}</td>
+                        <td className="py-3 px-4 text-slate-400">{asset.region}</td>
+                        <td className="py-3 px-4">
+                          <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                            asset.risk_level === "Critical" ? "bg-rose-500/20 text-rose-400" :
+                            asset.risk_level === "Medium" ? "bg-amber-500/20 text-amber-400" :
+                            "bg-emerald-500/20 text-emerald-400"
+                          }`}>{asset.risk_level}</span>
+                        </td>
+                        <td className="py-3 px-4 text-slate-200">{asset.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "Risk Analysis" && (
+            <div className="space-y-5">
+              <div className="rounded-2xl border border-cyan-500/30 bg-[#09152b] p-6">
+                <h2 className="text-lg font-bold text-white mb-1">Explainable Risk & Blast-Radius Analysis</h2>
+                <p className="text-xs text-slate-400 mb-4">AI-scored misconfigurations prioritized by exploitability and data sensitivity</p>
+                <div className="space-y-3">
+                  {data.insights.map((ins) => (
+                    <div key={ins.id} className="p-4 rounded-xl border border-slate-800 bg-[#060e1f] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded text-[11px] bg-slate-800 text-cyan-300 font-semibold">{ins.provider}</span>
+                          <h3 className="text-sm font-semibold text-white">{ins.title}</h3>
+                          {ins.resolved && <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-400">Resolved</span>}
+                        </div>
+                        <p className="text-xs text-slate-300 mt-1.5">{ins.recommendation}</p>
+                      </div>
+                      <button
+                        disabled={ins.resolved || approving}
+                        onClick={() => handleApproveFix(ins.id)}
+                        className="px-4 py-2 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs shrink-0 cursor-pointer"
+                      >
+                        {ins.resolved ? "Verified Fixed" : "Approve & Remediate"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "AI Agents" && (
+            <div className="rounded-2xl border border-cyan-500/30 bg-[#09152b] p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-lg font-bold text-white">Autonomous 5-Agent Security Pipeline</h2>
+                  <p className="text-xs text-slate-400">Real-time multi-agent orchestration with human-in-the-loop guardrails</p>
+                </div>
+                <button
+                  onClick={handleRunScan}
+                  disabled={scanning}
+                  className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs cursor-pointer"
+                >
+                  {scanning ? "Agents Running..." : "Trigger Full Pipeline"}
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-4 pt-2">
+                {data.agents.map((agent, idx) => (
+                  <div key={agent.id} className="p-4 rounded-xl border border-cyan-500/30 bg-[#060e1f] flex flex-col justify-between">
+                    <div>
+                      <span className="text-[10px] uppercase tracking-wider text-cyan-400 font-bold">Stage 0{idx + 1}</span>
+                      <h3 className="text-sm font-semibold text-white mt-1">{agent.name}</h3>
+                      <p className="text-xs text-slate-300 mt-2">{agent.subtext}</p>
+                    </div>
+                    <span className={`mt-4 inline-block w-fit px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                      agent.status === "completed" ? "bg-emerald-500/20 text-emerald-400" :
+                      agent.status === "active" ? "bg-cyan-500/20 text-cyan-300" : "bg-slate-800 text-slate-400"
+                    }`}>{agent.status}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "Remediation" && (
+            <div className="rounded-2xl border border-emerald-500/30 bg-[#09152b] p-6 space-y-4">
+              <h2 className="text-lg font-bold text-white">Human-in-the-Loop Remediation Queue</h2>
+              <p className="text-xs text-slate-400">Review generated cloud CLI patches before execution</p>
+              <div className="space-y-4">
+                {data.insights.map((ins) => (
+                  <div key={ins.id} className="p-4 rounded-xl border border-slate-800 bg-[#060e1f] space-y-2">
+                    <div className="flex justify-between items-center">
+                      <span className="text-sm font-semibold text-white">{ins.title} ({ins.provider})</span>
+                      <button
+                        disabled={ins.resolved || approving}
+                        onClick={() => handleApproveFix(ins.id)}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs cursor-pointer"
+                      >
+                        {ins.resolved ? "Executed & Verified" : "Execute CLI Fix"}
+                      </button>
+                    </div>
+                    <pre className="p-3 rounded-lg bg-black/50 text-xs text-cyan-300 overflow-x-auto">{ins.remediation_cli}</pre>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "Reports" && (
+            <div className="rounded-2xl border border-cyan-500/30 bg-[#09152b] p-6 space-y-4">
+              <h2 className="text-lg font-bold text-white">Compliance & Autonomous Audit Reports</h2>
+              <div className="space-y-3">
+                {(data.reports || []).map((rep) => (
+                  <div key={rep.id} className="p-4 rounded-xl border border-slate-800 bg-[#060e1f] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs text-cyan-400">{rep.id.toUpperCase()}</span>
+                        <h3 className="text-sm font-semibold text-white">{rep.framework}</h3>
+                        <span className="px-2 py-0.5 rounded text-[11px] bg-emerald-500/20 text-emerald-400 font-semibold">{rep.score}</span>
+                      </div>
+                      <p className="text-xs text-slate-300 mt-1">{rep.summary}</p>
+                      <p className="text-[11px] text-slate-500 mt-1">{rep.timestamp} • {rep.findings_resolved} automated fixes verified</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "Settings" && (
+            <div className="rounded-2xl border border-slate-800 bg-[#09152b] p-6 max-w-2xl space-y-5">
+              <h2 className="text-lg font-bold text-white">CloudSentinel AI Guardrails & Settings</h2>
+              <div className="flex items-center justify-between p-4 rounded-xl bg-[#060e1f] border border-slate-800">
+                <div>
+                  <p className="text-sm font-semibold text-white">Auto-Approve Low-Severity Remediations</p>
+                  <p className="text-xs text-slate-400">Allow Remediation Agent to execute Low-risk fixes without manual approval</p>
+                </div>
+                <button
+                  onClick={() => setAutoApproveLow(!autoApproveLow)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                    autoApproveLow ? "bg-emerald-400 text-slate-950" : "bg-slate-800 text-slate-300"
+                  }`}
+                >
+                  {autoApproveLow ? "Enabled" : "Manual Approval Only"}
+                </button>
+              </div>
+              <div className="p-4 rounded-xl bg-[#060e1f] border border-slate-800 text-xs space-y-1">
+                <p className="text-slate-400">Connected Backend Endpoint</p>
+                <p className="font-mono text-cyan-300">{API_BASE_URL}</p>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "Dashboard" && (
+          <>
           {/* Top Section: Cloud Hero + KPI Cards + Charts */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
             {/* Cloud Ecosystem Visual Banner */}
@@ -400,6 +613,8 @@ export default function App() {
               </button>
             </div>
           </div>
+          </>
+          )}
         </main>
       </div>
     </div>
